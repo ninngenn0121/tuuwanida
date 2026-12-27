@@ -6,31 +6,47 @@ const path = require('path');
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: { origin: '*' }
+  cors: { origin: '*' },
+  maxHttpBufferSize: 2 * 1024 * 1024 // 2MB
 });
 
-// ルートの index.html を返す
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 
 io.on('connection', (socket) => {
-  // ルーム参加
-  socket.on('join-room', ({ roomId, userName }) => {
+  socket.on('join-room', ({ roomId, userName, avatar }) => {
     socket.join(roomId);
     socket.roomId = roomId;
     socket.userName = userName || '名無し';
+    socket.avatar = avatar || '';
 
-    // すでに部屋にいる人へ通知
     socket.to(roomId).emit('user-joined', {
       id: socket.id,
-      userName: socket.userName
+      userName: socket.userName,
+      avatar: socket.avatar
     });
   });
 
-  // WebRTC シグナリング（映像・音声の橋渡し）
-  socket.on('offer', ({ to, offer }) => {
-    io.to(to).emit('offer', { from: socket.id, offer, userName: socket.userName });
+  socket.on('update-profile', ({ roomId, userName, avatar }) => {
+    socket.userName = userName || '名無し';
+    socket.avatar = avatar || '';
+    if (roomId) {
+      socket.to(roomId).emit('profile-updated', {
+        id: socket.id,
+        userName: socket.userName,
+        avatar: socket.avatar
+      });
+    }
+  });
+
+  socket.on('offer', ({ to, offer, userName, avatar }) => {
+    io.to(to).emit('offer', {
+      from: socket.id,
+      offer,
+      userName: userName || socket.userName,
+      avatar: avatar ?? socket.avatar
+    });
   });
 
   socket.on('answer', ({ to, answer }) => {
@@ -41,16 +57,15 @@ io.on('connection', (socket) => {
     io.to(to).emit('ice-candidate', { from: socket.id, candidate });
   });
 
-  // 話すところ（チャット）
-  socket.on('chat-message', ({ roomId, userName, text }) => {
+  socket.on('chat-message', ({ roomId, userName, avatar, text }) => {
     io.to(roomId).emit('chat-message', {
       userName: userName || '名無し',
+      avatar: avatar || '',
       text,
       time: new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
     });
   });
 
-  // 切断時
   socket.on('disconnect', () => {
     if (socket.roomId) {
       socket.to(socket.roomId).emit('user-left', { id: socket.id });
