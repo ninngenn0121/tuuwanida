@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>通話サイト</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: #181b22;
+      --accent: #4f8cff;
+      --danger: #e5484d;
+      --ok: #30a46c;
+      --text: #eef1f6;
+      --sub: #98a2b3;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* 入室画面 */
+    #lobby {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .lobby-card {
+      background: var(--panel);
+      padding: 28px;
+      border-radius: 16px;
+      width: 100%;
+      max-width: 380px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      border: 1px solid #262b36;
+    }
+    .lobby-card h1 { font-size: 1.4rem; text-align: center; }
+    .lobby-card input {
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid #2e3440;
+      background: #0f1115;
+      color: var(--text);
+      font-size: 1rem;
+    }
+    .lobby-card button {
+      padding: 12px;
+      border: none;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #fff;
+      font-weight: bold;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+
+    /* 通話画面 */
+    #room {
+      display: none;
+      flex: 1;
+      min-height: 0;
+    }
+    .main-area {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .videos {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+      padding: 12px;
+      overflow-y: auto;
+    }
+    .video-box {
+      position: relative;
+      background: #000;
+      border-radius: 12px;
+      overflow: hidden;
+      aspect-ratio: 16 / 9;
+      border: 2px solid #262b36;
+      transition: border-color 0.15s;
+    }
+    .video-box.speaking {
+      border-color: var(--ok);
+    }
+    .video-box video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .video-box.local video {
+      transform: scaleX(-1);
+    }
+    .name-tag {
+      position: absolute;
+      left: 10px;
+      bottom: 10px;
+      background: rgba(0, 0, 0, 0.65);
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+    }
+
+    /* 操作バー（カメラ・ボイス・退出） */
+    .controls {
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+      padding: 14px;
+      background: var(--panel);
+      border-top: 1px solid #262b36;
+    }
+    .ctrl-btn {
+      padding: 10px 18px;
+      border-radius: 999px;
+      border: none;
+      font-weight: bold;
+      cursor: pointer;
+      color: #fff;
+      background: #2e3440;
+      font-size: 0.95rem;
+    }
+    .ctrl-btn.off { background: var(--danger); }
+    .ctrl-btn.leave { background: var(--danger); }
+
+    /* 話すところ（チャット） */
+    .chat-panel {
+      width: 300px;
+      background: var(--panel);
+      border-left: 1px solid #262b36;
+      display: flex;
+      flex-direction: column;
+    }
+    .chat-header {
+      padding: 12px 14px;
+      font-weight: bold;
+      border-bottom: 1px solid #262b36;
+      font-size: 0.95rem;
+    }
+    #chatLog {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 0.9rem;
+    }
+    .msg { background: #222732; padding: 8px 10px; border-radius: 8px; }
+    .msg .meta { font-size: 0.75rem; color: var(--sub); margin-bottom: 2px; }
+    .chat-form {
+      display: flex;
+      padding: 10px;
+      gap: 6px;
+      border-top: 1px solid #262b36;
+    }
+    .chat-form input {
+      flex: 1;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid #2e3440;
+      background: #0f1115;
+      color: var(--text);
+    }
+    .chat-form button {
+      padding: 8px 14px;
+      border: none;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    @media (max-width: 768px) {
+      #room { flex-direction: column; }
+      .chat-panel { width: 100%; height: 34vh; border-left: none; border-top: 1px solid #262b36; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 入室画面 -->
+  <div id="lobby">
+    <div class="lobby-card">
+      <h1>通話ルームに入る</h1>
+      <input id="userNameInput" type="text" placeholder="ニックネーム" />
+      <input id="roomIdInput" type="text" placeholder="部屋名（例: room1）" value="room1" />
+      <button id="joinBtn">入室する</button>
+    </div>
+  </div>
+
+  <!-- 通話画面 -->
+  <div id="room">
+    <div class="main-area">
+      <div class="videos" id="videos">
+        <div class="video-box local" id="localBox">
+          <video id="localVideo" autoplay playsinline muted></video>
+          <div class="name-tag" id="localNameTag">あなた</div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button class="ctrl-btn" id="micBtn">🎤 ボイス: ON</button>
+        <button class="ctrl-btn" id="camBtn">📷 カメラ: ON</button>
+        <button class="ctrl-btn leave" id="leaveBtn">退出</button>
+      </div>
+    </div>
+
+    <!-- 話すところ -->
+    <aside class="chat-panel">
+      <div class="chat-header" id="roomTitle">💬 話すところ</div>
+      <div id="chatLog"></div>
+      <form class="chat-form" id="chatForm">
+        <input id="chatInput" type="text" placeholder="メッセージを入力..." autocomplete="off" />
+        <button type="submit">送信</button>
+      </form>
+    </aside>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    const iceConfig = {
+      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+    };
+
+    let localStream = null;
+    let roomId = '';
+    let userName = '';
+    let micOn = true;
+    let camOn = true;
+    const peers = {}; // socketId -> RTCPeerConnection
+
+    const lobby = document.getElementById('lobby');
+    const room = document.getElementById('room');
+    const videos = document.getElementById('videos');
+    const localVideo = document.getElementById('localVideo');
+    const localBox = document.getElementById('localBox');
+    const localNameTag = document.getElementById('localNameTag');
+    const micBtn = document.getElementById('micBtn');
+    const camBtn = document.getElementById('camBtn');
+    const leaveBtn = document.getElementById('leaveBtn');
+    const chatLog = document.getElementById('chatLog');
+    const chatForm = document.getElementById('chatForm');
+    const chatInput = document.getElementById('chatInput');
+    const roomTitle = document.getElementById('roomTitle');
+
+    // 自分の音声レベルを見て「話している枠」を光らせる
+    function watchSpeaking(stream, boxEl) {
+      try {
+        const ctx = new AudioContext();
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        src.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const tick = () => {
+          analyser.getByteFrequencyData(data);
+          const avg = data.reduce((a, b) => a + b, 0) / data.length;
+          boxEl.classList.toggle('speaking', avg > 18);
+          requestAnimationFrame(tick);
+        };
+        tick();
+      } catch (e) {}
+    }
+
+    function createPeer(targetId, targetName) {
+      const pc = new RTCPeerConnection(iceConfig);
+      peers[targetId] = pc;
+
+      localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+
+      pc.onicecandidate = (e) => {
+        if (e.candidate) {
+          socket.emit('ice-candidate', { to: targetId, candidate: e.candidate });
+        }
+      };
+
+      pc.ontrack = (e) => {
+        let box = document.getElementById(`box-${targetId}`);
+        if (!box) {
+          box = document.createElement('div');
+          box.className = 'video-box';
+          box.id = `box-${targetId}`;
+
+          const v = document.createElement('video');
+          v.autoplay = true;
+          v.playsInline = true;
+          v.srcObject = e.streams[0];
+
+          const tag = document.createElement('div');
+          tag.className = 'name-tag';
+          tag.textContent = targetName || '相手';
+
+          box.appendChild(v);
+          box.appendChild(tag);
+          videos.appendChild(box);
+          watchSpeaking(e.streams[0], box);
+        }
+      };
+
+      return pc;
+    }
+
+    // 入室処理
+    document.getElementById('joinBtn').onclick = async () => {
+      userName = document.getElementById('userNameInput').value.trim() || '名無し';
+      roomId = document.getElementById('roomIdInput').value.trim() || 'room1';
+
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      } catch (err) {
+        alert('カメラまたはマイクの許可が必要です: ' + err.message);
+        return;
+      }
+
+      localVideo.srcObject = localStream;
+      localNameTag.textContent = `${userName} (あなた)`;
+      roomTitle.textContent = `💬 話すところ (${roomId})`;
+      watchSpeaking(localStream, localBox);
+
+      lobby.style.display = 'none';
+      room.style.display = 'flex';
+
+      socket.emit('join-room', { roomId, userName });
+    };
+
+    // 誰かが入ってきたら Offer を送る
+    socket.on('user-joined', async ({ id, userName: peerName }) => {
+      const pc = createPeer(id, peerName);
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      socket.emit('offer', { to: id, offer });
+    });
+
+    socket.on('offer', async ({ from, offer, userName: peerName }) => {
+      const pc = createPeer(from, peerName);
+      await pc.setRemoteDescription(offer);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      socket.emit('answer', { to: from, answer });
+    });
+
+    socket.on('answer', async ({ from, answer }) => {
+      const pc = peers[from];
+      if (pc) await pc.setRemoteDescription(answer);
+    });
+
+    socket.on('ice-candidate', async ({ from, candidate }) => {
+      const pc = peers[from];
+      if (pc && candidate) await pc.addIceCandidate(candidate);
+    });
+
+    socket.on('user-left', ({ id }) => {
+      if (peers[id]) {
+        peers[id].close();
+        delete peers[id];
+      }
+      const box = document.getElementById(`box-${id}`);
+      if (box) box.remove();
+    });
+
+    // ボイス ON/OFF
+    micBtn.onclick = () => {
+      micOn = !micOn;
+      localStream.getAudioTracks().forEach(t => t.enabled = micOn);
+      micBtn.textContent = `🎤 ボイス: ${micOn ? 'ON' : 'OFF'}`;
+      micBtn.classList.toggle('off', !micOn);
+    };
+
+    // カメラ ON/OFF
+    camBtn.onclick = () => {
+      camOn = !camOn;
+      localStream.getVideoTracks().forEach(t => t.enabled = camOn);
+      camBtn.textContent = `📷 カメラ: ${camOn ? 'ON' : 'OFF'}`;
+      camBtn.classList.toggle('off', !camOn);
+    };
+
+    // 退出
+    leaveBtn.onclick = () => location.reload();
+
+    // チャット送信・受信
+    chatForm.onsubmit = (e) => {
+      e.preventDefault();
+      const text = chatInput.value.trim();
+      if (!text) return;
+      socket.emit('chat-message', { roomId, userName, text });
+      chatInput.value = '';
+    };
+
+    socket.on('chat-message', ({ userName: sender, text, time }) => {
+      const div = document.createElement('div');
+      div.className = 'msg';
+      div.innerHTML = `<div class="meta">${escapeHtml(sender)} ・ ${time}</div><div>${escapeHtml(text)}</div>`;
+      chatLog.appendChild(div);
+      chatLog.scrollTop = chatLog.scrollHeight;
+    });
+
+    function escapeHtml(s) {
+      return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+  </script>
+</body>
+</html>
