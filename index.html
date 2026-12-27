@@ -52,6 +52,18 @@
       color: var(--text);
       font-size: 1rem;
     }
+    .lobby-checks {
+      display: flex;
+      gap: 14px;
+      font-size: 0.92rem;
+      color: var(--sub);
+    }
+    .lobby-checks label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
     .lobby-card button {
       padding: 12px;
       border: none;
@@ -61,6 +73,11 @@
       font-weight: bold;
       font-size: 1rem;
       cursor: pointer;
+    }
+    .lobby-note {
+      font-size: 0.8rem;
+      color: var(--sub);
+      text-align: center;
     }
 
     /* 通話画面 */
@@ -85,12 +102,15 @@
     }
     .video-box {
       position: relative;
-      background: #000;
+      background: #12151c;
       border-radius: 12px;
       overflow: hidden;
       aspect-ratio: 16 / 9;
       border: 2px solid #262b36;
       transition: border-color 0.15s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
     .video-box.speaking {
       border-color: var(--ok);
@@ -99,9 +119,22 @@
       width: 100%;
       height: 100%;
       object-fit: cover;
+      display: none;
+    }
+    .video-box.has-video video {
+      display: block;
     }
     .video-box.local video {
       transform: scaleX(-1);
+    }
+    .avatar-placeholder {
+      color: var(--sub);
+      font-size: 0.95rem;
+      text-align: center;
+      padding: 12px;
+    }
+    .video-box.has-video .avatar-placeholder {
+      display: none;
     }
     .name-tag {
       position: absolute;
@@ -113,10 +146,11 @@
       font-size: 0.85rem;
     }
 
-    /* 操作バー（カメラ・ボイス・退出） */
+    /* 操作バー */
     .controls {
       display: flex;
       justify-content: center;
+      flex-wrap: wrap;
       gap: 12px;
       padding: 14px;
       background: var(--panel);
@@ -198,7 +232,12 @@
       <h1>通話ルームに入る</h1>
       <input id="userNameInput" type="text" placeholder="ニックネーム" />
       <input id="roomIdInput" type="text" placeholder="部屋名（例: room1）" value="room1" />
+      <div class="lobby-checks">
+        <label><input id="initMicCheck" type="checkbox" /> マイクONで入室</label>
+        <label><input id="initCamCheck" type="checkbox" /> カメラONで入室</label>
+      </div>
       <button id="joinBtn">入室する</button>
+      <div class="lobby-note">両方OFFでも入室OK。あとからONにできるよ</div>
     </div>
   </div>
 
@@ -208,13 +247,14 @@
       <div class="videos" id="videos">
         <div class="video-box local" id="localBox">
           <video id="localVideo" autoplay playsinline muted></video>
+          <div class="avatar-placeholder" id="localPlaceholder">カメラOFF（チャット・聞き専OK）</div>
           <div class="name-tag" id="localNameTag">あなた</div>
         </div>
       </div>
 
       <div class="controls">
-        <button class="ctrl-btn" id="micBtn">🎤 ボイス: ON</button>
-        <button class="ctrl-btn" id="camBtn">📷 カメラ: ON</button>
+        <button class="ctrl-btn off" id="micBtn">🎤 ボイス: OFF</button>
+        <button class="ctrl-btn off" id="camBtn">📷 カメラ: OFF</button>
         <button class="ctrl-btn leave" id="leaveBtn">退出</button>
       </div>
     </div>
@@ -237,18 +277,20 @@
       iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
     };
 
-    let localStream = null;
+    const localStream = new MediaStream();
     let roomId = '';
     let userName = '';
-    let micOn = true;
-    let camOn = true;
+    let micOn = false;
+    let camOn = false;
     const peers = {}; // socketId -> RTCPeerConnection
+    const remoteStreams = {}; // socketId -> MediaStream
 
     const lobby = document.getElementById('lobby');
     const room = document.getElementById('room');
     const videos = document.getElementById('videos');
     const localVideo = document.getElementById('localVideo');
     const localBox = document.getElementById('localBox');
+    const localPlaceholder = document.getElementById('localPlaceholder');
     const localNameTag = document.getElementById('localNameTag');
     const micBtn = document.getElementById('micBtn');
     const camBtn = document.getElementById('camBtn');
@@ -258,10 +300,28 @@
     const chatInput = document.getElementById('chatInput');
     const roomTitle = document.getElementById('roomTitle');
 
-    // 自分の音声レベルを見て「話している枠」を光らせる
+    localVideo.srcObject = localStream;
+
+    function updateControlButtons() {
+      micBtn.textContent = `🎤 ボイス: ${micOn ? 'ON' : 'OFF'}`;
+      micBtn.classList.toggle('off', !micOn);
+      camBtn.textContent = `📷 カメラ: ${camOn ? 'ON' : 'OFF'}`;
+      camBtn.classList.toggle('off', !camOn);
+      localBox.classList.toggle('has-video', camOn && localStream.getVideoTracks().length > 0);
+    }
+
+    function appendSystemMsg(text) {
+      const div = document.createElement('div');
+      div.className = 'msg';
+      div.innerHTML = `<div class="meta">システム</div><div>${escapeHtml(text)}</div>`;
+      chatLog.appendChild(div);
+      chatLog.scrollTop = chatLog.scrollHeight;
+    }
+
     function watchSpeaking(stream, boxEl) {
+      if (!stream || stream.getAudioTracks().length === 0) return;
       try {
-        const ctx = new AudioContext();
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
         const src = ctx.createMediaStreamSource(stream);
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
@@ -277,9 +337,80 @@
       } catch (e) {}
     }
 
+    async function enableMedia({ audio, video }) {
+      const constraints = {};
+      if (audio && localStream.getAudioTracks().length === 0) constraints.audio = true;
+      if (video && localStream.getVideoTracks().length === 0) constraints.video = true;
+
+      if (constraints.audio || constraints.video) {
+        try {
+          const tempStream = await navigator.mediaDevices.getUserMedia(constraints);
+          tempStream.getTracks().forEach(track => {
+            localStream.addTrack(track);
+            Object.entries(peers).forEach(async ([peerId, pc]) => {
+              pc.addTrack(track, localStream);
+              const offer = await pc.createOffer();
+              await pc.setLocalDescription(offer);
+              socket.emit('offer', { to: peerId, offer });
+            });
+          });
+          if (constraints.audio) watchSpeaking(localStream, localBox);
+        } catch (err) {
+          appendSystemMsg(`メディア取得に失敗しました（OFFのまま続行）: ${err.message}`);
+          return false;
+        }
+      }
+
+      if (audio) {
+        micOn = true;
+        localStream.getAudioTracks().forEach(t => { t.enabled = true; });
+      }
+      if (video) {
+        camOn = true;
+        localStream.getVideoTracks().forEach(t => { t.enabled = true; });
+      }
+      updateControlButtons();
+      return true;
+    }
+
+    function ensureRemoteBox(targetId, targetName) {
+      let box = document.getElementById(`box-${targetId}`);
+      if (!box) {
+        box = document.createElement('div');
+        box.className = 'video-box';
+        box.id = `box-${targetId}`;
+
+        const v = document.createElement('video');
+        v.autoplay = true;
+        v.playsInline = true;
+
+        const placeholder = document.createElement('div');
+        placeholder.className = 'avatar-placeholder';
+        placeholder.textContent = `${targetName || '相手'}（カメラOFF）`;
+
+        const tag = document.createElement('div');
+        tag.className = 'name-tag';
+        tag.textContent = targetName || '相手';
+
+        box.appendChild(v);
+        box.appendChild(placeholder);
+        box.appendChild(tag);
+        videos.appendChild(box);
+      }
+      return box;
+    }
+
     function createPeer(targetId, targetName) {
+      if (peers[targetId]) return peers[targetId];
       const pc = new RTCPeerConnection(iceConfig);
       peers[targetId] = pc;
+
+      if (!remoteStreams[targetId]) {
+        remoteStreams[targetId] = new MediaStream();
+      }
+      const box = ensureRemoteBox(targetId, targetName);
+      const videoEl = box.querySelector('video');
+      videoEl.srcObject = remoteStreams[targetId];
 
       localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
 
@@ -290,52 +421,44 @@
       };
 
       pc.ontrack = (e) => {
-        let box = document.getElementById(`box-${targetId}`);
-        if (!box) {
-          box = document.createElement('div');
-          box.className = 'video-box';
-          box.id = `box-${targetId}`;
-
-          const v = document.createElement('video');
-          v.autoplay = true;
-          v.playsInline = true;
-          v.srcObject = e.streams[0];
-
-          const tag = document.createElement('div');
-          tag.className = 'name-tag';
-          tag.textContent = targetName || '相手';
-
-          box.appendChild(v);
-          box.appendChild(tag);
-          videos.appendChild(box);
-          watchSpeaking(e.streams[0], box);
+        const stream = remoteStreams[targetId];
+        if (!stream.getTracks().some(t => t.id === e.track.id)) {
+          stream.addTrack(e.track);
+        }
+        videoEl.srcObject = stream;
+        if (e.track.kind === 'video') {
+          box.classList.add('has-video');
+          e.track.onmute = () => box.classList.remove('has-video');
+          e.track.onunmute = () => box.classList.add('has-video');
+        }
+        if (e.track.kind === 'audio') {
+          watchSpeaking(stream, box);
         }
       };
 
       return pc;
     }
 
-    // 入室処理
+    // 入室処理（カメラ・マイクOFFでもそのまま入室）
     document.getElementById('joinBtn').onclick = async () => {
       userName = document.getElementById('userNameInput').value.trim() || '名無し';
       roomId = document.getElementById('roomIdInput').value.trim() || 'room1';
+      const wantMic = document.getElementById('initMicCheck').checked;
+      const wantCam = document.getElementById('initCamCheck').checked;
 
-      try {
-        localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      } catch (err) {
-        alert('カメラまたはマイクの許可が必要です: ' + err.message);
-        return;
-      }
-
-      localVideo.srcObject = localStream;
       localNameTag.textContent = `${userName} (あなた)`;
+      localPlaceholder.textContent = `${userName}（カメラOFF）`;
       roomTitle.textContent = `💬 話すところ (${roomId})`;
-      watchSpeaking(localStream, localBox);
 
       lobby.style.display = 'none';
       room.style.display = 'flex';
+      updateControlButtons();
 
       socket.emit('join-room', { roomId, userName });
+
+      if (wantMic || wantCam) {
+        await enableMedia({ audio: wantMic, video: wantCam });
+      }
     };
 
     // 誰かが入ってきたら Offer を送る
@@ -369,24 +492,31 @@
         peers[id].close();
         delete peers[id];
       }
+      delete remoteStreams[id];
       const box = document.getElementById(`box-${id}`);
       if (box) box.remove();
     });
 
     // ボイス ON/OFF
-    micBtn.onclick = () => {
-      micOn = !micOn;
-      localStream.getAudioTracks().forEach(t => t.enabled = micOn);
-      micBtn.textContent = `🎤 ボイス: ${micOn ? 'ON' : 'OFF'}`;
-      micBtn.classList.toggle('off', !micOn);
+    micBtn.onclick = async () => {
+      if (!micOn) {
+        await enableMedia({ audio: true, video: false });
+      } else {
+        micOn = false;
+        localStream.getAudioTracks().forEach(t => { t.enabled = false; });
+        updateControlButtons();
+      }
     };
 
     // カメラ ON/OFF
-    camBtn.onclick = () => {
-      camOn = !camOn;
-      localStream.getVideoTracks().forEach(t => t.enabled = camOn);
-      camBtn.textContent = `📷 カメラ: ${camOn ? 'ON' : 'OFF'}`;
-      camBtn.classList.toggle('off', !camOn);
+    camBtn.onclick = async () => {
+      if (!camOn) {
+        await enableMedia({ audio: false, video: true });
+      } else {
+        camOn = false;
+        localStream.getVideoTracks().forEach(t => { t.enabled = false; });
+        updateControlButtons();
+      }
     };
 
     // 退出
