@@ -7,7 +7,7 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: { origin: '*' },
-  maxHttpBufferSize: 2 * 1024 * 1024 // 2MB
+  maxHttpBufferSize: 5 * 1024 * 1024 // 画像送信用に5MBまで許可
 });
 
 app.get('/', (req, res) => {
@@ -57,11 +57,14 @@ io.on('connection', (socket) => {
     io.to(to).emit('ice-candidate', { from: socket.id, candidate });
   });
 
-  socket.on('chat-message', ({ roomId, userName, avatar, text }) => {
+  // テキスト・画像チャット
+  socket.on('chat-message', ({ roomId, userName, avatar, text, image }) => {
+    if (!roomId || (!text && !image)) return;
     io.to(roomId).emit('chat-message', {
       userName: userName || '名無し',
       avatar: avatar || '',
-      text,
+      text: text || '',
+      image: image || '',
       time: new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
     });
   });
